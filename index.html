@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="my">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Karo Ball - Pro TWA</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+        import { getDatabase, ref, set } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyBVniJ0nK_kJEgu830iAFlrE4",
+            authDomain: "karoball.firebaseapp.com",
+            projectId: "karoball",
+            storageBucket: "karoball.firebasestorage.app",
+            messagingSenderId: "348833345860",
+            appId: "1:348833345860:web:cfedcc286616",
+            measurementId: "G-V35Q8PPHVZ"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getDatabase(app);
+        const tg = window.Telegram.WebApp;
+        tg.expand();
+        const user = tg.initDataUnsafe?.user || { first_name: "Player", id: "000" };
+
+        window.saveToFirebase = function(score) {
+            set(ref(db, 'scores/' + user.id), {
+                name: user.first_name,
+                score: score,
+                time: Date.now()
+            });
+        };
+    </script>
+    <style>
+        body { margin: 0; background: #000; color: #fff; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; overflow: hidden; }
+        #intro { position: absolute; width: 100%; height: 100%; background: radial-gradient(circle, #222, #000); display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 1000; }
+        #intro h1 { font-size: 50px; color: #00d4ff; text-shadow: 0 0 20px #00d4ff; margin-bottom: 20px; animation: blink 1.5s infinite; }
+        #start-btn { padding: 15px 40px; font-size: 20px; background: #00d4ff; border: none; border-radius: 30px; color: #000; font-weight: bold; cursor: pointer; box-shadow: 0 0 15px #00d4ff; }
+        @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+        #top-bar { width: 100%; height: 50px; background: #111; border-bottom: 2px solid #00d4ff; display: flex; justify-content: space-around; align-items: center; }
+        .stat { color: #00d4ff; font-weight: bold; font-size: 18px; }
+        canvas { background: radial-gradient(circle, #1a1a1a, #000); margin-top: 10px; border: 1px solid #333; touch-action: none; border-radius: 10px; display: none; }
+        #over { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(0,0,0,0.95); padding: 30px; border: 2px solid red; display: none; text-align: center; border-radius: 10px; z-index: 500; }
+        #swap-btn { position: absolute; bottom: 20px; right: 20px; width: 60px; height: 60px; background: rgba(0, 212, 255, 0.2); border: 2px solid #00d4ff; border-radius: 50%; color: #00d4ff; font-weight: bold; display: none; align-items: center; justify-content: center; z-index: 1001; }
+    </style>
+</head>
+<body>
+
+    <div id="intro">
+        <h1>KARO BALL</h1>
+        <button id="start-btn" onclick="startGame()">START GAME</button>
+        <p style="margin-top:20px; color:#555;">v1.2 - TWA + Cloud Edition</p>
+    </div>
+
+    <div id="top-bar" style="display:none;">
+        <div class="stat">SCORE: <span id="sc">0</span></div>
+        <div class="stat">SHOTS: <span id="sh">0</span>/8</div>
+    </div>
+    
+    <div id="swap-btn" onclick="swapBall()">SWAP</div>
+
+    <div id="over" onclick="location.reload()">
+        <h1 style="color:red; margin:0;">GAME OVER</h1>
+        <p id="final-score" style="color:#00d4ff; font-weight:bold;"></p>
+        <button style="margin-top:10px; padding:10px; background:#00d4ff; border:none; border-radius:5px;">RESTART</button>
+    </div>
+
+    <canvas id="gc"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gc');
+        const ctx = canvas.getContext('2d');
+        canvas.width = 320; canvas.height = 480;
+
+        const COLS = ['#FF4136', '#2ECC40', '#0074D9', '#FFDC00', '#B10DC9'];
+        const R = 15;
+        let score = 0, balls = [], particles = [], bullet = null, next = COLS[Math.floor(Math.random()*5)], shotCount = 0, gameActive = false;
+        let mx = 160, my = 0, drag = false;
+        let audioCtx = null;
+
+        function startGame() {
+            document.getElementById('intro').style.display = 'none';
+            document.getElementById('top-bar').style.display = 'flex';
+            document.getElementById('swap-btn').style.display = 'flex';
+            canvas.style.display = 'block';
+            gameActive = true;
+            if(!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            initGame();
+        }
+
+        // ယောက်ဖကြီး တောင်းဆိုတဲ့ Swap Logic
+        function swapBall() {
+            if (!bullet && gameActive) {
+                // လက်ရှိပစ်မယ့်အရောင် (next ကနေယူတာ) နဲ့ နောက်ထပ် Random အရောင်ကိုလဲမယ်
+                next = COLS[Math.floor(Math.random() * 5)];
+                playSfx(400, 0.05);
+            }
+        }
+
+        function playSfx(f, d) {
+            try {
+                if(audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+                let o = audioCtx.createOscillator(), g = audioCtx.createGain();
+                o.type = 'sine'; o.frequency.setValueAtTime(f, audioCtx.currentTime);
+                g.gain.setValueAtTime(0.05, audioCtx.currentTime);
+                g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + d);
+                o.connect(g); g.connect(audioCtx.destination);
+                o.start(); o.stop(audioCtx.currentTime + d);
+            } catch(e) {}
+        }
+
+        function addRow(shift = true) {
+            if (shift) balls.forEach(b => b.y += R * 1.73);
+            let off = (Math.floor(balls.length / 10) % 2 === 0) ? 0 : R;
+            for (let i = 0; i < 10; i++) {
+                balls.push({ x: i * (R * 2) + R + off, y: R + 2, c: COLS[Math.floor(Math.random() * 5)] });
+            }
+        }
+
+        // ယောက်ဖကြီး ဘော်ဒါပေးတဲ့အတိုင်း လှပတဲ့ ဘောလုံးပုံစံ
+        function drawBall(x, y, c, rad = R) {
+            ctx.save();
+            let g = ctx.createRadialGradient(x - rad/3, y - rad/3, 2, x, y, rad);
+            g.addColorStop(0, '#fff'); g.addColorStop(0.3, c); g.addColorStop(1, '#000');
+            ctx.fillStyle = g;
+            ctx.shadowBlur = 5; ctx.shadowColor = c;
+            ctx.beginPath(); ctx.arc(x, y, rad - 0.5, 0, Math.PI * 2); ctx.fill();
+            ctx.restore();
+        }
+
+        function getNeighbors(b) {
+            return balls.filter(o => o !== b && Math.hypot(o.x - b.x, o.y - b.y) < R * 2.3);
+        }
+
+        // အရောင်တူ ၃ လုံးပြည့်ရင် ပေါက်ကွဲမယ့် Logic
+        function getMatches(b, list = []) {
+            list.push(b);
+            getNeighbors(b).forEach(n => {
+                if (!list.includes(n) && n.c === b.c) getMatches(n, list);
+            });
+            return list;
+        }
+
+        function update() {
+            if (!gameActive) return;
+            if (bullet) {
+                bullet.x += bullet.vx; bullet.y += bullet.vy;
+                if (bullet.x < R || bullet.x > 320 - R) { bullet.vx *= -1; playSfx(300, 0.1); }
+                
+                let hit = (bullet.y < R + 2);
+                if (!hit) {
+                    for (let b of balls) {
+                        if (Math.hypot(b.x - bullet.x, b.y - bullet.y) < R * 1.7) { hit = true; break; }
+                    }
+                }
+
+                if (hit) {
+                    let nb = { x: bullet.x, y: bullet.y, c: bullet.c };
+                    balls.push(nb);
+                    let m = getMatches(nb);
+                    if (m.length >= 3) {
+                        playSfx(600, 0.2);
+                        m.forEach(t => {
+                            balls.splice(balls.indexOf(t), 1);
+                            // ပေါက်ကွဲတဲ့ Particle effect
+                            for(let i=0; i<8; i++) particles.push({x:t.x, y:t.y, vx:(Math.random()-0.5)*10, vy:(Math.random()-0.5)*10, a:1, c:t.c});
+                        });
+                        score += m.length * 10;
+                        document.getElementById('sc').innerText = score;
+                    } else {
+                        playSfx(150, 0.1);
+                    }
+                    shotCount++;
+                    document.getElementById('sh').innerText = shotCount;
+                    if (shotCount >= 8) { addRow(); shotCount = 0; document.getElementById('sh').innerText = 0; }
+                    bullet = null;
+                }
+            }
+            particles.forEach((p, i) => { p.x += p.vx; p.y += p.vy; p.a -= 0.03; if(p.a<=0) particles.splice(i,1); });
+            if (balls.some(b => b.y > 380)) { 
+                gameActive = false; 
+                document.getElementById('over').style.display = 'block';
+                document.getElementById('final-score').innerText = "SCORE: " + score;
+                if(window.saveToFirebase) window.saveToFirebase(score);
+            }
+        }
+
+        function loop() {
+            ctx.clearRect(0, 0, 320, 480);
+            if(gameActive) {
+                ctx.strokeStyle = "rgba(255,0,0,0.4)"; ctx.lineWidth = 1;
+                ctx.beginPath(); ctx.moveTo(0, 385); ctx.lineTo(320, 385); ctx.stroke();
+                if (drag && !bullet) {
+                    ctx.beginPath(); ctx.moveTo(160, 440); ctx.lineTo(mx, my);
+                    ctx.strokeStyle = "rgba(0,212,255,0.3)"; ctx.stroke();
+                }
+                drawBall(160, 440, next, 18);
+                balls.forEach(b => drawBall(b.x, b.y, b.c));
+                if (bullet) drawBall(bullet.x, bullet.y, bullet.c);
+                particles.forEach(p => { ctx.globalAlpha = p.a; drawBall(p.x, p.y, p.c, 4); ctx.globalAlpha = 1; });
+                update();
+            }
+            requestAnimationFrame(loop);
+        }
+
+        const input = (e) => {
+            let r = canvas.getBoundingClientRect();
+            let t = e.touches ? e.touches[0] : e;
+            mx = (t.clientX - r.left) * (canvas.width / r.width);
+            my = (t.clientY - r.top) * (canvas.height / r.height);
+        };
+
+        canvas.addEventListener('touchstart', (e) => { e.preventDefault(); drag = true; input(e); });
+        canvas.addEventListener('touchmove', (e) => { e.preventDefault(); input(e); });
+        canvas.addEventListener('touchend', () => {
+            if (drag && !bullet && gameActive) {
+                playSfx(800, 0.05);
+                let a = Math.atan2(my - 440, mx - 160);
+                bullet = { x: 160, y: 440, vx: Math.cos(a) * 12, vy: Math.sin(a) * 12, c: next };
+                next = COLS[Math.floor(Math.random() * 5)];
+            }
+            drag = false;
+        });
+
+        function initGame() {
+            balls = [];
+            for (let r = 0; r < 5; r++) { addRow(false); balls.forEach(b => b.y += R * 1.73); }
+        }
+        loop();
+    </script>
+</body>
+</html>
